@@ -307,7 +307,7 @@ export class App {
     const parts = path.split('.');
     if (parts[0] === 'servers') { this.sel.server = Number(parts[1]); this.tab = 'servers'; }
     else if (parts[0] === 'upstreams') { this.sel.upstream = Number(parts[1]); this.tab = 'upstreams'; }
-    else if (parts[0] === 'settings' || parts[0] === 'rateLimitZones') this.tab = 'settings';
+    else if (['settings', 'rateLimitZones', 'http'].includes(parts[0])) this.tab = 'settings';
     else this.tab = 'overview';
     history.replaceState(null, '', `#${this.tab}`);
     this.previewPinned = null;
@@ -470,6 +470,7 @@ export class App {
       if (parts[2] === 'servers') label += ` › server ${Number(parts[3]) + 1}`;
     } else if (parts[0] === 'settings') label = 'Settings';
     else if (parts[0] === 'rateLimitZones') label = 'Settings › rate limit zones';
+    else if (parts[0] === 'http') label = 'Settings › http block';
     else if (parts[0] === 'project') label = 'Project';
     if (issue.file) label += `${label ? ' · ' : ''}${issue.file}${issue.line ? `:${issue.line}` : ''}`;
     return label;
