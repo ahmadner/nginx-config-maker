@@ -1,15 +1,16 @@
-// Settings tab: target server layout, shared include files, rate limit zones, formatting, appearance.
+// Settings tab: target server layout, shared include files, http block, rate limit zones, formatting, appearance.
 
 import { h, button } from '../dom.js';
 import {
-  textField, numberField, selectField, checkField, wordsField, choicesField, section, grid, note, issueArea, badgeEl,
+  textField, numberField, selectField, checkField, wordsField, choicesField, textareaField, section, grid, note, issueArea, badgeEl,
 } from '../fields.js';
 import { proxyFields } from './proxy.js';
 import { rowList } from './rows.js';
-import { customArea } from './location.js';
+import { customArea, logFormatOptions } from './location.js';
 import { confirmDialog, toast } from '../dialogs.js';
 import { defaultSettings, resetProject } from '../../core/model.js';
 import { REFERRER_POLICIES, TLS_PROTOCOLS } from '../../core/formats.js';
+import { LOG_ESCAPES } from '../../core/schema.js';
 import { t } from '../../core/util.js';
 
 export const settingsView = {
@@ -45,13 +46,22 @@ export const settingsView = {
         s.upstreamIndex.enabled ? selectField(app, [...S, 'upstreamIndex', 'style'], [['directories', 'Include each folder (dir/*.conf), as the reference does'], ['files', 'Include each file by name']], { label: 'Include style', width: 'l', rerender: false }) : null,
       ),
       s.upstreamIndex.enabled && s.upstreamIndex.style === 'directories' ? note('Folder includes also load other .conf files that already exist in those folders on the server.') : null,
-      grid(textField(app, [...S, 'sharedHttpPath'], { label: 'Shared http definitions file', width: 'm', placeholder: 'conf.d/00-shared.conf', hint: 'Holds rate limit zones and the WebSocket map; generated only when needed. Must be loaded by nginx.conf.' })));
+      grid(textField(app, [...S, 'sharedHttpPath'], { label: 'Shared http definitions file', width: 'm', placeholder: 'conf.d/00-shared.conf', hint: 'Holds the http block settings, rate limit zones and the WebSocket map; generated only when needed. Must be loaded by nginx.conf before the server configurations.' })));
+
+    const sharedPath = t(s.sharedHttpPath) || 'conf.d/00-shared.conf';
+    const formatNames = logFormatOptions(app.project);
+    const defaultFormat = t(s.logFormat) || 'combined';
+    const formatBadge = defaultFormat === 'combined'
+      ? null
+      : formatNames.includes(defaultFormat)
+        ? { text: 'defined in http block', title: `Defined under http block and written to ${sharedPath}.` }
+        : { text: 'defined in nginx.conf', title: 'Any format other than "combined" must be defined with log_format, in nginx.conf or under http block below.' };
 
     const logging = h('section', { class: 'card' },
       h('h2', { class: 'card-title', text: 'Logging defaults' }),
       grid(
         textField(app, [...S, 'logRoot'], { label: 'Log directory', width: 'm', placeholder: '/var/log/nginx', hint: 'Base for per-location log files: <dir>/<category>/<location>.access.log.' }),
-        textField(app, [...S, 'logFormat'], { label: 'Access log format', width: 's', placeholder: 'combined', badge: { text: 'defined in nginx.conf', title: 'Any format other than "combined" must be defined with log_format in nginx.conf.' } }),
+        textField(app, [...S, 'logFormat'], { label: 'Access log format', width: 's', placeholder: 'combined', options: formatNames, badge: formatBadge }),
       ));
 
     const proxy = section(app, 'settings#proxy', { title: `Shared proxy parameters (${t(s.proxyParams.path) || 'proxy_params.conf'})`, open: true, issuePath: 'settings.proxyParams', summary: usage('proxyParams'), level: 2, cls: 'card' },
@@ -107,6 +117,24 @@ export const settingsView = {
       h('div', { class: 'subhead', text: 'Custom directives' }),
       customArea(app, [...S, 'securityHeaders', 'customDirectives'], 'server'));
 
+    const http = h('section', { class: 'card' },
+      h('h2', { class: 'card-title' }, 'http block', badgeEl({ text: 'http context', title: `Written to ${sharedPath}.` })),
+      h('p', { class: 'hint', text: `Directives for the http block of nginx.conf, such as log formats. They are written to ${sharedPath}, which nginx.conf loads inside its http block, so nginx.conf itself stays unchanged.` }),
+      issueArea(app, 'http'),
+      h('div', { class: 'subhead', text: 'Log formats' }),
+      h('p', { class: 'hint', text: 'Each line of a format is written as its own quoted string, and the lines are joined with a space. Use the name in Access log format, here or on any server block or location.' }),
+      rowList(app, {
+        path: ['http', 'logFormats'], addLabel: 'Add log format', create: () => newLogFormat(app.project.http.logFormats),
+        empty: 'No log formats defined. Nginx always knows "combined".',
+        columns: [
+          { key: 'name', label: 'Name', width: 'minmax(7rem, 0.6fr)', render: (rp) => textField(app, [...rp, 'name'], { label: 'Log format name', hideLabel: true, width: 'full', placeholder: 'main', rerender: true }) },
+          { key: 'escape', label: 'Escape', width: 'minmax(7rem, 0.5fr)', render: (rp) => selectField(app, [...rp, 'escape'], [['', 'Not set'], ...LOG_ESCAPES.map((e) => [e, e])], { label: 'Escape', hideLabel: true, width: 'full', rerender: false }) },
+          { key: 'format', label: 'Format', width: 'minmax(14rem, 2.4fr)', render: (rp) => textareaField(app, [...rp, 'format'], { label: 'Log format', hideLabel: true, rows: 3, code: true, placeholder: '$remote_addr - $remote_user [$time_local] "$request"\n$status $body_bytes_sent "$http_referer"' }) },
+        ],
+      }),
+      h('div', { class: 'subhead', text: 'Custom directives' }),
+      customArea(app, ['http', 'customDirectives'], 'http'));
+
     const zones = h('section', { class: 'card' },
       h('h2', { class: 'card-title' }, 'Rate limit zones', badgeEl({ text: 'http context', title: `Written to ${t(s.sharedHttpPath) || 'the shared http file'}.` })),
       h('p', { class: 'hint', text: 'A zone counts requests per key (usually the client address). Server blocks and locations use a zone with a burst under "Access control and rate limiting".' }),
@@ -144,13 +172,13 @@ export const settingsView = {
       h('h2', { class: 'card-title', text: 'Reset' }),
       h('div', { class: 'row-buttons' },
         button('Restore default settings', async () => {
-          const ok = await confirmDialog({ title: 'Restore default settings?', message: 'Every setting on this tab goes back to its default. Servers, upstreams and rate limit zones are kept.', confirmLabel: 'Restore defaults', danger: true });
+          const ok = await confirmDialog({ title: 'Restore default settings?', message: 'Every setting on this tab goes back to its default. Servers, upstreams, rate limit zones and the http block are kept.', confirmLabel: 'Restore defaults', danger: true });
           if (!ok) return;
           app.update((p) => { p.settings = defaultSettings(); });
           toast('Settings restored.', 'success');
         }, { icon: 'settings' }),
         button('Reset the whole project…', async () => {
-          const ok = await confirmDialog({ title: `Reset "${t(app.project.project.name)}"?`, message: 'This removes every server configuration, upstream group and rate limit zone, and restores the default settings. Export the project as YAML first if you may need it.', confirmLabel: 'Reset project', danger: true });
+          const ok = await confirmDialog({ title: `Reset "${t(app.project.project.name)}"?`, message: 'This removes every server configuration, upstream group, rate limit zone and http block setting, and restores the default settings. Export the project as YAML first if you may need it.', confirmLabel: 'Reset project', danger: true });
           if (!ok) return;
           app.update((p) => resetProject(p));
           app.sel = { server: 0, upstream: 0, file: null };
@@ -159,6 +187,16 @@ export const settingsView = {
 
     el.append(h('div', { class: 'scroll' }, h('div', { class: 'page' },
       issueArea(app, 'settings'),
-      target, folders, logging, proxy, tls, sec, zones, format, appearance, danger)));
+      target, folders, logging, http, proxy, tls, sec, zones, format, appearance, danger)));
   },
 };
+
+const MAIN_FORMAT = '$remote_addr - $remote_user [$time_local] "$request"\n$status $body_bytes_sent "$http_referer"\n"$http_user_agent" "$http_x_forwarded_for"';
+
+function newLogFormat(existing) {
+  const taken = new Set(existing.map((lf) => t(lf.name)));
+  if (!taken.has('main')) return { name: 'main', escape: '', format: MAIN_FORMAT };
+  let n = 1;
+  while (taken.has(`format${n}`)) n++;
+  return { name: `format${n}`, escape: '', format: MAIN_FORMAT };
+}

@@ -6,7 +6,7 @@ import {
 } from '../fields.js';
 import { proxyFields, proxySetCount } from './proxy.js';
 import { listenRows, responseHeaderRows, errorPageRows } from './rows.js';
-import { locationCard, accessControls, customArea, TYPE_LABELS } from './location.js';
+import { locationCard, accessControls, customArea, logFormatOptions, TYPE_LABELS } from './location.js';
 import { confirmDialog, popupMenu, promptDialog } from '../dialogs.js';
 import {
   newServerConfig, newServerBlock, newLocation, newListen, duplicateServerConfig, duplicateBlock, moveItem, entityFilePath,
@@ -231,7 +231,7 @@ function blockCard(app, ci, bi) {
   }),
   grid(
     textField(app, [...base, 'logging', 'accessLog'], { label: 'Access log', width: 'l', placeholder: lg.perLocation ? `${autoBase}/_default.access.log` : 'inherited from nginx.conf' }),
-    textField(app, [...base, 'logging', 'accessLogFormat'], { label: 'Format', width: 's', placeholder: t(s.logFormat) || 'combined' }),
+    textField(app, [...base, 'logging', 'accessLogFormat'], { label: 'Format', width: 's', placeholder: t(s.logFormat) || 'combined', options: logFormatOptions(app.project) }),
     checkField(app, [...base, 'logging', 'accessLogOff'], { label: 'Access log off', width: 's' }),
   ),
   grid(

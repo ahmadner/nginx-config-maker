@@ -189,7 +189,7 @@ export function locationCard(app, ci, bi, li) {
   },
   grid(
     textField(app, [...base, 'logging', 'accessLog'], { label: 'Access log', width: 'l', placeholder: auto ? `${autoBase}/${autoName}.access.log` : 'inherited from the server block' }),
-    textField(app, [...base, 'logging', 'accessLogFormat'], { label: 'Format', width: 's', placeholder: t(p.settings.logFormat) || 'combined' }),
+    textField(app, [...base, 'logging', 'accessLogFormat'], { label: 'Format', width: 's', placeholder: t(p.settings.logFormat) || 'combined', options: logFormatOptions(p) }),
     checkField(app, [...base, 'logging', 'accessLogOff'], { label: 'Access log off', width: 's' }),
   ),
   grid(
@@ -262,9 +262,18 @@ export function accessControls(app, base) {
   ];
 }
 
+const CUSTOM_PLACEHOLDERS = {
+  upstream: '# e.g.\nresolver 10.0.0.2 valid=30s;',
+  http: '# e.g.\nserver_tokens off;\nmap $http_x_forwarded_proto $real_scheme { default $scheme; https https; }',
+};
+
 export function customArea(app, path, context) {
   return [
     note(`Advanced: written exactly as entered inside the ${context} block. The generator checks syntax, braces and where each directive may appear, but not its values; nginx -t on the server is the final check.`, 'warning'),
-    textareaField(app, path, { label: `Custom directives (${context} context)`, hideLabel: true, rows: 5, code: true, placeholder: context === 'upstream' ? '# e.g.\nresolver 10.0.0.2 valid=30s;' : '# e.g.\nproxy_next_upstream error timeout;' }),
+    textareaField(app, path, { label: `Custom directives (${context} context)`, hideLabel: true, rows: 5, code: true, placeholder: CUSTOM_PLACEHOLDERS[context] || '# e.g.\nproxy_next_upstream error timeout;' }),
   ];
+}
+
+export function logFormatOptions(project) {
+  return [...new Set(['combined', ...project.http.logFormats.map((lf) => t(lf.name)).filter(Boolean)])];
 }

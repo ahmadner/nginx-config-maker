@@ -599,21 +599,30 @@ class Generator {
     }
   }
 
+  logFormatNode(lf, k) {
+    const lines = t(lf.format).split('\n').map((l) => l.trim()).filter(Boolean);
+    const head = [t(lf.name), ...(lf.escape ? [`escape=${lf.escape}`] : [])];
+    const parts = lines.map((l, i) => forced(i < lines.length - 1 ? `${l} ` : l, "'"));
+    return dir('log_format', [...head, ...parts], { src: `http.logFormats.${k}`, wrap: head.length });
+  }
+
   sharedFile() {
     const zones = this.p.rateLimitZones;
+    const formats = this.p.http.logFormats;
+    const custom = t(this.p.http.customDirectives);
     const ws = this.used.websocket.length > 0;
-    if (!zones.length && !ws) return null;
+    if (!zones.length && !ws && !formats.length && !custom) return null;
     const nodes = [...this.header(['Shared http-level definitions used by the server configurations in this package.'])];
+    const parts = [formats.map((lf, k) => this.logFormatNode(lf, k))];
     if (ws) {
-      nodes.push(
+      parts.push([
         comment('WebSocket: send "Connection: upgrade" only when the client asks for it; otherwise keep upstream keepalive.'),
         block('map', ['$http_upgrade', '$connection_upgrade'], aligned([dir('default', ['upgrade']), dir('', [''])]), { src: 'settings.sharedHttpPath' }),
-      );
-      if (zones.length) nodes.push(blank());
+      ]);
     }
-    zones.forEach((z, k) => {
-      nodes.push(dir('limit_req_zone', [t(z.key), `zone=${t(z.name)}:${t(z.size)}`, `rate=${t(z.rate)}`], { src: `rateLimitZones.${k}` }));
-    });
+    parts.push(zones.map((z, k) => dir('limit_req_zone', [t(z.key), `zone=${t(z.name)}:${t(z.size)}`, `rate=${t(z.rate)}`], { src: `rateLimitZones.${k}` })));
+    if (custom) parts.push([raw(this.p.http.customDirectives, { src: 'http.customDirectives' })]);
+    nodes.push(...sections(parts));
     return { kind: 'shared', path: t(this.s.sharedHttpPath), src: 'settings.sharedHttpPath', enabled: true, title: 'Shared http definitions', nodes };
   }
 }
