@@ -17,7 +17,7 @@ function fileIndexFor(files, path) {
     if (isUnder(path, f.src) && f.src.length > bestLen) { best = i; bestLen = f.src.length; }
   });
   if (best !== -1) return best;
-  if (path === 'rateLimitZones' || path.startsWith('rateLimitZones.')) return files.findIndex((f) => f.kind === 'shared');
+  if (['rateLimitZones', 'http'].some((root) => isUnder(path, root))) return files.findIndex((f) => f.kind === 'shared');
   return -1;
 }
 

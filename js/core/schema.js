@@ -182,6 +182,12 @@ S.serverConfig = obj({
 
 S.rateZone = obj({ name: str(), key: str('$binary_remote_addr'), size: str('10m'), rate: str('10r/s') });
 
+export const LOG_ESCAPES = ['default', 'json', 'none'];
+
+S.logFormat = obj({ name: str(), escape: oneOf(['', ...LOG_ESCAPES], ''), format: text() });
+
+S.http = obj({ logFormats: list(S.logFormat), customDirectives: text() });
+
 S.proxyParams = obj({ path: str('proxy_params.conf'), ...omit(PROXY_FIELDS, ['includeParams', 'websocket']), customDirectives: text() });
 
 S.sslParams = obj({
@@ -257,6 +263,7 @@ S.project = obj({
   project: obj({ name: str(), description: str(), environment: str() }),
   settings: S.settings,
   rateLimitZones: list(S.rateZone),
+  http: S.http,
   upstreams: list(S.upstream),
   servers: list(S.serverConfig),
 });

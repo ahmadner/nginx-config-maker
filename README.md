@@ -23,7 +23,7 @@ The output follows the layout of the reference Nginx configuration this tool was
 ```text
 nginx-config/                     (folder inside the ZIP, configurable)
 ├── conf.d/
-│   ├── 00-shared.conf            rate limit zones + WebSocket map (only when used)
+│   ├── 00-shared.conf            http block settings, rate limit zones, WebSocket map (only when used)
 │   ├── external.conf             server configuration: one or more server blocks
 │   ├── internal.conf
 │   ├── visitor.conf
@@ -104,6 +104,26 @@ Typical workflow:
 5. **Download ZIP**, or download single files from the preview or the Generated files tab.
 6. **Export YAML** to keep or share the project.
 
+### The http block (log formats and http-level directives)
+
+*Settings → http block* holds what normally goes into the `http { }` block of `nginx.conf`:
+
+- **Log formats** — a name, an optional `escape` (`default`, `json`, `none`) and the format. Each line of the format becomes its own quoted string, and the lines are joined with a space. Use the name as *Access log format* in Settings, or on any server block or location.
+- **Custom directives** — anything else that belongs in the http context, such as `server_tokens off;` or a `map`. They are checked like every other custom directive.
+
+They are written to the shared http file (`conf.d/00-shared.conf` by default), which `nginx.conf` already loads inside its http block, so `nginx.conf` itself is never changed:
+
+```nginx
+log_format main '$remote_addr - $remote_user [$time_local] "$request" '
+                '$status $body_bytes_sent "$http_referer" '
+                '"$http_user_agent" "$http_x_forwarded_for"';
+log_format json escape=json '{"time":"$time_iso8601","status":$status}';
+
+server_tokens off;
+```
+
+Nginx rejects a log format name that is defined twice, so remove any `log_format` with the same name from `nginx.conf` on the server (the nginx.org and Red Hat packages define `main`). `combined` is built in and cannot be defined again. A server configuration that uses one of these formats must be loaded after the shared file; the generator reports an error when the shared file name would sort after it.
+
 ### Comments, and turning a location off
 
 Every location in *Servers → Locations* has two fields for keeping it readable later:
@@ -136,7 +156,7 @@ Features that need something outside the package are marked in the UI and listed
 | HTTPS | `ngx_http_ssl_module`, plus the certificate and key files on the server |
 | HTTP/2 | `ngx_http_v2_module`. Written as `listen … http2` (any version) or `http2 on;` (1.25.1+, Settings) |
 | Status page | `ngx_http_stub_status_module` |
-| Access log format other than `combined` | `log_format <name>` in nginx.conf |
+| Access log format other than `combined` | `log_format <name>` in nginx.conf, or under *Settings → http block* |
 | Basic authentication | A password file created with `htpasswd` on the server |
 | Ports below 1024 | Root, or `CAP_NET_BIND_SERVICE` on the nginx binary |
 | Custom directives using Lua, njs, headers-more | Those modules (they are flagged) |
@@ -288,6 +308,11 @@ settings:
              workerNumbering: port, workerFromZero: false, workerNames: ['9000 = worker0'] }   # worker layout names: port | host
 rateLimitZones:
   - { name: api, key: $binary_remote_addr, size: 10m, rate: 10r/s }
+http:                             # written to the shared http file
+  logFormats:
+    - { name: json, escape: json, format: '{"time":"$time_iso8601","status":$status}' }   # escape: default | json | none
+  customDirectives: |
+    server_tokens off;
 upstreams:
   - name: ext_app
     category: external
@@ -323,6 +348,7 @@ Full field list:
 
 | Object | Fields |
 |--------|--------|
+| http | `logFormats[]` (`name`, `escape`, `format`: one quoted string per line), `customDirectives` |
 | upstream | `name`, `description`, `environment`, `category`, `enabled`, `outputDir`, `fileName`, `method`, `hashKey`, `hashConsistent`, `randomTwo`, `zoneSize`, `keepalive`, `keepaliveRequests`, `keepaliveTime`, `keepaliveTimeout`, `servers[]`, `customDirectives` |
 | upstream server | `address` (IP, hostname or `unix:/path`), `port`, `weight`, `maxFails`, `failTimeout`, `maxConns`, `backup`, `down`, `enabled` (false = commented out), `comment` |
 | server configuration | `name`, `description`, `environment`, `category`, `enabled`, `outputDir`, `fileName`, `httpDirectives` (http-level text at the top of the file), `blocks[]` |
@@ -358,12 +384,12 @@ No secrets or configuration are needed. The page sets a strict Content Security 
 ## Development and tests
 
 ```bash
-npm test               # 87 tests, no npm install needed (the vendored libraries are used directly)
+npm test               # 105 tests, no npm install needed (the vendored libraries are used directly)
 npm run fixtures       # regenerate tests/fixtures/sample after an intended output change
 npm run vendor:check   # verify the vendored libraries against vendor/checksums.json
 ```
 
-The tests cover generation (upstreams, every load-balancing method, servers, TLS, HTTP/2 syntaxes, redirects, locations of every type, proxy settings and header inheritance, custom directives, multiple blocks, nested paths, disabled files), validation (every error class above), YAML round-trips and malformed or hostile input, ZIP structure and manifest checksums, the routing table (layouts including the worker grouping and its naming options, markers, per-endpoint status, CSV quoting and formula protection), comments on locations and locations turned into comments, project storage, golden files for the sample project, and static-hosting compatibility (relative imports, CSP, no network or dynamic code, subpath serving).
+The tests cover generation (upstreams, every load-balancing method, servers, TLS, HTTP/2 syntaxes, redirects, locations of every type, proxy settings and header inheritance, custom directives, multiple blocks, nested paths, disabled files), validation (every error class above), YAML round-trips and malformed or hostile input, ZIP structure and manifest checksums, the routing table (layouts including the worker grouping and its naming options, markers, per-endpoint status, CSV quoting and formula protection), comments on locations and locations turned into comments, the http block (log formats, quoting, load order), project storage, golden files for the sample project, and static-hosting compatibility (relative imports, CSP, no network or dynamic code, subpath serving).
 
 Project structure:
 
