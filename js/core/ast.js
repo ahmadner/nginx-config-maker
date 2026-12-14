@@ -1,7 +1,7 @@
 // Configuration tree used by the generator, and the serializer that turns it into text.
 //
 // Node types:
-//   { t: 'dir', name, args, src?, ag?, ac?, trail?, commented?, origin? }   directive "name args;"
+//   { t: 'dir', name, args, src?, ag?, ac?, trail?, commented?, origin?, wrap? }   directive "name args;"
 //   { t: 'block', name, args, children, src?, commented? }                   "name args { ... }"
 // `commented` writes the node as a comment: the whole block, its children and its closing brace are
 // prefixed with "# " at the block's own indentation, so nginx ignores it and one column brings it back.
@@ -18,7 +18,7 @@ export const comment = (text) => ({ t: 'comment', text: String(text) });
 export const blank = () => ({ t: 'blank' });
 export const raw = (text, opts = {}) => ({ t: 'raw', text: String(text), ...opts });
 export const marker = (family) => ({ t: 'marker', family });
-export const forced = (value) => ({ q: String(value) });
+export const forced = (value, mark) => ({ q: String(value), ...(mark ? { mark } : {}) });
 
 /** Marks directives to be aligned with each other; `col` also aligns their first argument. */
 export function aligned(nodes, { col = false } = {}) {
@@ -35,13 +35,15 @@ export function aligned(nodes, { col = false } = {}) {
 const NEEDS_QUOTES = /[\s;{}"']|^#|\\(["'\\trn]|$)/;
 
 /** Quotes a value the way Nginx reads it back (ngx_conf_read_token escapes). */
-export function quoteArg(value, force = false) {
+export function quoteArg(value, force = false, mark = '"') {
   const s = String(value);
   if (!force && s !== '' && !NEEDS_QUOTES.test(s)) return s;
-  return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t')}"`;
+  const m = mark === "'" && s.includes("'") && !s.includes('"') ? '"' : mark;
+  const escaped = s.replace(/\\/g, '\\\\').replaceAll(m, `\\${m}`).replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t');
+  return `${m}${escaped}${m}`;
 }
 
-const argText = (a) => (a !== null && typeof a === 'object' ? quoteArg(a.q, true) : quoteArg(a));
+const argText = (a) => (a !== null && typeof a === 'object' ? quoteArg(a.q, true, a.mark) : quoteArg(a));
 // eslint-disable-next-line no-control-regex
 const cleanComment = (s) => String(s).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ' ');
 
@@ -58,7 +60,20 @@ export function serialize(nodes, { indent = 4, align = true } = {}) {
   const lastBlankOrOpen = (pre = '') => out.length === 0 || out[out.length - 1] === emptyLine(pre) || out[out.length - 1].endsWith('{');
   const record = (n, extra) => { if (n.src) lineMap.push({ line: out.length + 1, src: n.src, ...extra }); };
 
+  function emitWrapped(n, depth, pre) {
+    const args = n.args.map(argText);
+    const base = pre + pad(depth) + (n.commented ? '# ' : '');
+    const head = `${[quoteArg(n.name), ...args.slice(0, n.wrap)].join(' ')} `;
+    const rest = args.slice(n.wrap);
+    rest.forEach((a, k) => {
+      record(n);
+      const tail = k === rest.length - 1 ? `;${n.trail ? `  # ${cleanComment(n.trail)}` : ''}` : '';
+      out.push(`${base}${k === 0 ? head : ' '.repeat(head.length)}${a}${tail}`);
+    });
+  }
+
   function emitDir(n, depth, nameW, argW, pre = '') {
+    if (Number.isInteger(n.wrap) && n.args.length > n.wrap + 1) { emitWrapped(n, depth, pre); return; }
     const args = n.args.map(argText);
     const name = quoteArg(n.name);
     let s = pre + pad(depth) + (n.commented ? '# ' : '');

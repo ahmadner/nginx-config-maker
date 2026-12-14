@@ -4,7 +4,8 @@
 // Passing these checks does not prove Nginx will accept the configuration: only "nginx -t" on the target
 // server, with its modules, nginx.conf, certificates and log folders, can do that.
 
-import { analyzeFiles } from './analyze.js';
+import { analyzeFiles, parseCached } from './analyze.js';
+import { argValue } from './ast.js';
 import { upstreamReferences, locationLabel } from './model.js';
 import { backendKind, isAccessSource, isIP, isHostname, serverNameKind, isPort, isPlaceholderAddress, isPlaceholderDomain, isIPv6, stripBrackets } from './net.js';
 import { absPathError, dirError, fileNameError, relativePathError, segmentError, includePatternError, relativeInclude, globToRegExp } from './paths.js';
@@ -52,6 +53,7 @@ class Validator {
     this.projectRules();
     this.settingsRules();
     this.zoneRules();
+    this.httpRules();
     this.upstreamRules();
     this.serverRules();
     this.listenConflicts();
@@ -196,6 +198,32 @@ class Validator {
       const usedBy = this.p.servers.some((c) => c.blocks.some((b) => t(b.rateLimit.zone) === name || b.locations.some((l) => t(l.rateLimit.zone) === name)));
       if (name && !usedBy) this.info(P, `Rate limit zone "${name}" is defined but not used by any server block or location.`);
     });
+  }
+
+  httpRules() {
+    const P = 'http';
+    const custom = new Set(parseCached(this.p.http.customDirectives || '').statements
+      .filter((st) => st.name === 'log_format' && st.args[0])
+      .map((st) => st.args[0]));
+    const names = new Map();
+    this.p.http.logFormats.forEach((lf, k) => {
+      const LP = `${P}.logFormats.${k}`;
+      const name = t(lf.name);
+      if (!name) this.error(`${LP}.name`, 'Log format name is required.');
+      else if (!isLogFormatName(name)) this.error(`${LP}.name`, 'Log format name may only contain letters, digits and underscores.');
+      else if (name === 'combined') this.error(`${LP}.name`, '"combined" is built into Nginx and cannot be defined again. Choose another name.');
+      else if (names.has(name)) this.error(`${LP}.name`, `Log format "${name}" is defined twice; nginx rejects duplicate log format names.`);
+      else if (custom.has(name)) this.error(`${LP}.name`, `Log format "${name}" is also defined in the custom http directives; nginx rejects duplicate log format names.`);
+      if (name) names.set(name, k);
+      if (!t(lf.format).split('\n').some((l) => l.trim())) this.error(`${LP}.format`, 'Enter the format, e.g. $remote_addr - $remote_user [$time_local] "$request" $status.');
+      if (lf.escape === 'json') this.note('log-escape-json', `${LP}.escape`, 'log_format escape=json needs Nginx 1.11.8 or newer.');
+      if (lf.escape === 'none') this.note('log-escape-none', `${LP}.escape`, 'log_format escape=none needs Nginx 1.13.10 or newer.');
+    });
+    this.logFormats = new Set([...names.keys(), ...custom]);
+    if (names.size) {
+      const list = [...names.keys()].map((n) => `"${n}"`).join(', ');
+      this.info(`${P}.logFormats`, `${names.size === 1 ? 'Log format' : 'Log formats'} ${list} ${names.size === 1 ? 'is' : 'are'} defined in ${t(this.s.sharedHttpPath) || 'the shared http file'}. Remove any log_format with the same name from nginx.conf on the server (the nginx.org and Red Hat packages define "main"); nginx rejects a name that is defined twice.`);
+    }
   }
 
   // ---------- Upstream groups ----------
@@ -402,8 +430,8 @@ class Validator {
     if (lg.errorLogLevel === 'debug') this.note('debug-log', `${P}.errorLogLevel`, 'error_log level "debug" only works when Nginx is built with --with-debug.');
     if (lg.errorLogLevel && !LOG_LEVELS.includes(lg.errorLogLevel)) this.error(`${P}.errorLogLevel`, 'Unknown log level.');
     const fmt = t(lg.accessLogFormat) || t(this.s.logFormat);
-    if ((t(lg.accessLog) || auto) && !lg.accessLogOff && fmt && fmt !== 'combined') {
-      this.note(`logfmt:${fmt}`, `${P}.accessLogFormat`, `Access logs use the "${fmt}" log format, which must be defined with log_format in the http block of nginx.conf (Nginx only knows "combined" by default).`);
+    if ((t(lg.accessLog) || auto) && !lg.accessLogOff && fmt && fmt !== 'combined' && !this.logFormats.has(fmt)) {
+      this.note(`logfmt:${fmt}`, `${P}.accessLogFormat`, `Access logs use the "${fmt}" log format, which must be defined with log_format in the http block of nginx.conf, or under Settings → http block (Nginx only knows "combined" by default).`);
     }
     if (auto) this.note('log-dirs', `${P}.perLocation`, 'Create the log folders on the server before reloading Nginx (for example mkdir -p for each folder listed in the package README); nginx -t fails if a log folder is missing.');
   }
@@ -741,11 +769,33 @@ class Validator {
         this.error(f.kind === 'upstream-index' || f.kind === 'shared' ? pathField(f) : `${f.src}.outputDir`, `${f.path} would be loaded twice (${loaders.join(' and ')}), which makes nginx report duplicate upstreams or listeners.`);
       }
     }
+    this.logFormatOrderRules(files, httpRes);
+
     // Empty shared files.
     for (const f of files) {
       if (f.kind !== 'snippet') continue;
       const body = f.content.split('\n').filter((l) => l.trim() && !l.trim().startsWith('#'));
       if (!body.length) this.warn(pathField(f), `${f.path} has no directives (all its settings are off).`);
+    }
+  }
+
+  logFormatOrderRules(files, httpRes) {
+    const shared = files.find((f) => f.kind === 'shared');
+    if (!shared || !this.p.http.logFormats.length) return;
+    const defined = new Set(this.p.http.logFormats.map((lf) => t(lf.name)).filter(Boolean));
+    const order = (f) => {
+      const k = httpRes.findIndex((x) => x.re.test(f.path));
+      return k === -1 ? null : k;
+    };
+    const sharedOrder = order(shared);
+    if (sharedOrder === null) return;
+    for (const f of files) {
+      if (f.kind !== 'server' || !f.enabled) continue;
+      const fo = order(f);
+      if (fo === null || fo > sharedOrder || (fo === sharedOrder && f.path > shared.path)) continue;
+      const used = [...logFormatsUsed(f.nodes)].filter((n) => defined.has(n));
+      if (!used.length) continue;
+      this.error('settings.sharedHttpPath', `${f.path} uses the log format "${used[0]}", but nginx loads it before ${shared.path}, where the format is defined. Give the shared file a name that sorts first, such as conf.d/00-shared.conf.`);
     }
   }
 
@@ -782,6 +832,25 @@ class Validator {
       report(`servers.${i}`, vals);
     });
   }
+}
+
+function logFormatsUsed(nodes, out = new Set()) {
+  const fromArgs = (args) => {
+    if (args.length > 1 && !String(args[1]).includes('=')) out.add(String(args[1]));
+  };
+  const fromStatements = (statements) => {
+    for (const st of statements) {
+      if (st.name === 'access_log') fromArgs(st.args);
+      if (st.block) fromStatements(st.block);
+    }
+  };
+  for (const n of nodes) {
+    if (n.commented) continue;
+    if (n.t === 'dir' && n.name === 'access_log') fromArgs(n.args.map(argValue));
+    else if (n.t === 'block') logFormatsUsed(n.children, out);
+    else if (n.t === 'raw') fromStatements(parseCached(n.text).statements);
+  }
+  return out;
 }
 
 const normAddr = (a) => {
