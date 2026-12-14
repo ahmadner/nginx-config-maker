@@ -2,6 +2,7 @@
 
 import { h, icon, button, replace } from '../dom.js';
 import { importExportView } from './importexport.js';
+import { aboutDialog } from '../about.js';
 
 export function toolbar(app) {
   const nameInput = h('input', {
@@ -22,6 +23,7 @@ export function toolbar(app) {
   const importBtn = button('Import YAML', () => { app.switchTab('import'); importExportView.pick(app); }, { icon: 'upload', title: 'Import a project from a YAML file' });
   const exportBtn = button('Export YAML', () => app.exportYaml(), { icon: 'download', title: 'Save this project as a YAML file' });
   const zipBtn = button('Download ZIP', () => app.downloadZip(), { icon: 'download', kind: 'primary', title: 'Download every generated file as a ZIP package' });
+  const aboutBtn = button('About', () => aboutDialog(), { icon: 'info', iconOnly: true, title: 'About this tool and its developer' });
   const previewBtn = button('Preview', () => {
     const open = !app.root.classList.contains('preview-closed');
     app.root.classList.toggle('preview-closed', open);
@@ -70,7 +72,7 @@ export function toolbar(app) {
     h('div', { class: 'toolbar-project' }, nameInput, env, saveState),
     h('div', { class: 'toolbar-spacer' }),
     status,
-    h('div', { class: 'toolbar-actions' }, importBtn, exportBtn, zipBtn, previewBtn));
+    h('div', { class: 'toolbar-actions' }, importBtn, exportBtn, zipBtn, previewBtn, aboutBtn));
 
   function refresh() {
     syncMenu();
